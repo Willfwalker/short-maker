@@ -1,0 +1,337 @@
+<meta charset="utf-8">
+<title>VIDEO TITLE</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Chakra+Petch:wght@500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Layout: one 9:16 stage centred, a transport strip under it. Single dark look by choice (it is a video frame). */
+:root{
+  --bg:#070921; --panel:#12163f; --ink:#eef0ff; --dim:#8a92d4;
+  --win:#35e0c2; --loss:#ff4d6d; --gold:#ffc94a; --line:#2a3080;
+  --display:"Anton","Impact","Arial Narrow",sans-serif;
+  --ui:"Chakra Petch","Avenir Next","Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--ui);font-size:15px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px}
+.wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-family:var(--display);font-weight:400;font-size:26px;letter-spacing:.04em;margin:0;text-transform:uppercase}
+.head span{color:var(--dim);font-family:var(--mono);font-size:12px}
+.bigplay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:18px;background:var(--gold);color:#1a1300;border-color:var(--gold);padding:14px 24px;border-radius:999px;white-space:nowrap}
+.stage{position:relative;aspect-ratio:9/16;width:min(100%,max(240px,calc((100vh - 250px) * 9 / 16)));margin:0 auto;background:#000;border-radius:10px;overflow:hidden;cursor:pointer}
+canvas{display:block;width:100%;height:100%}
+.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+button,select{font:600 14px var(--ui);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover,select:hover{border-color:var(--dim)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+button.on{background:var(--gold);color:#1a1300;border-color:var(--gold)}
+#seek{flex:1 1 180px;min-width:0;accent-color:var(--gold)}
+#clock{font-family:var(--mono);font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;min-width:92px;text-align:right}
+.scenes{display:flex;gap:8px;flex-wrap:wrap}
+.scenes button{font-size:13px;padding:6px 10px}
+.scenes button b{font-family:var(--mono);color:var(--gold);margin-right:6px}
+.scenes button.on b{color:#1a1300}
+.note{color:var(--dim);font-size:13px;line-height:1.5;max-width:70ch;margin:0}
+kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:var(--ink)}
+body.clean{padding:0}
+body.clean .chrome{display:none}
+body.clean .wrap{max-width:none;height:100%}
+body.clean .stage{position:fixed;inset:0;width:auto;border-radius:0;aspect-ratio:auto;display:grid;place-items:center;cursor:none}
+body.clean canvas{height:min(100vh,177.78vw);width:auto;aspect-ratio:9/16}
+</style>
+
+<div class="wrap">
+  <div class="head chrome"><h1>VIDEO TITLE</h1><span>1080 &times; 1920 &middot; 9:16</span></div>
+  <div class="stage" id="stage"><canvas id="c" width="1080" height="1920" aria-label="Animated video scenes"></canvas><button class="bigplay" id="bigplay" type="button">Play with sound</button><audio id="vo" preload="auto"></audio><audio id="mu" preload="auto"></audio></div>
+  <div class="bar chrome">
+    <button id="play" type="button">Pause</button>
+    <button id="restart" type="button">Restart</button>
+    <input id="seek" type="range" min="0" max="100" step="0.01" value="0" aria-label="Timeline">
+    <span id="clock">0:00 / 0:00</span>
+    <select id="speed" aria-label="Playback speed">
+      <option value="0.75">0.75&times;</option><option value="1">1&times;</option><option value="1.25">1.25&times;</option><option value="1.4">1.4&times;</option><option value="1.5">1.5&times;</option>
+    </select>
+    <button id="mute" type="button">Sound on</button>
+    <button id="music" type="button">Music on</button>
+    <button id="loopScene" type="button">Loop scene</button>
+    <button id="clean" type="button">Clean view</button>
+    <button id="export" type="button" hidden>Export MP4</button>
+  </div>
+  <div class="scenes chrome" id="scenes"></div>
+  <p class="note chrome" id="expStatus" hidden></p>
+  <p class="note chrome">Scenes are timed to the voiceover. Clean view fills the screen with only the 9:16 frame and plays from the start with sound. <kbd>Space</kbd> play/pause &middot; number keys jump to a scene &middot; <kbd>&larr;</kbd> <kbd>&rarr;</kbd> nudge &middot; <kbd>H</kbd> or <kbd>Esc</kbd> leaves clean view.</p>
+</div>
+
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const W=1080,H=1920,CX=540;
+/* ===== per-video config ===== */
+const VO='';      /* '' until the recording arrives, then 'voiceover.mp3' (the audio then drives the clock) */
+const SPEED=1;    /* default playback and export speed */
+const CUTS=[];    /* [[start,end],...] silences to skip, in seconds of the recording, in order */
+const POSTER=1;   /* frame shown before play is pressed */
+const MUSIC={seed:'',under:-14,duck:.5,impacts:[]};
+/* seed: any text; '' uses the page title, so every video gets its own song. Change it for a different song.
+   under: dB below the voice. duck: extra gain while the voice speaks. impacts: video times (1x seconds) of big reveals, each gets a low thump. */
+const C={bg:'#0c0f2e',panel:'#12163f',ink:'#eef0ff',dim:'#8a92d4',win:'#35e0c2',loss:'#ff4d6d',gold:'#ffc94a'};
+const DISP='Anton, Impact, "Arial Narrow", sans-serif',MONO='"JetBrains Mono", Menlo, monospace',UIF='"Chakra Petch", "Avenir Next", sans-serif';
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const P=(t,s,d)=>clamp((t-s)/d);
+const eo=x=>1-Math.pow(1-x,3);
+const eio=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const back=x=>{const c=1.70158,c3=c+1;return 1+c3*Math.pow(x-1,3)+c*Math.pow(x-1,2)};
+const lerp=(a,b,x)=>a+(b-a)*x;
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function txt(s,x,y,size,o={}){ctx.font=`${o.w||(o.f===MONO?500:400)} ${size}px ${o.f||DISP}`;ctx.textAlign=o.a||'center';ctx.textBaseline='middle';ctx.fillStyle=o.c||C.ink;try{ctx.letterSpacing=(o.ls||0)+'px'}catch(e){}ctx.fillText(s,x,y)}
+function tw(s,size,f){ctx.font=`${f===MONO?700:400} ${size}px ${f||DISP}`;try{ctx.letterSpacing='0px'}catch(e){}return ctx.measureText(s).width}
+const fit=(s,size,max,ls=0)=>{const w=tw(s,size)+ls*s.length;return w>max?size*max/w:size};
+function txt2(parts,x,y,size,ls=0){let w=0;const ws=parts.map(p=>{const k=tw(p[0],size)+ls*p[0].length;w+=k;return k});let cx=x-w/2;parts.forEach((p,i)=>{txt(p[0],cx,y,size,{c:p[1],a:'left',ls});cx+=ws[i]})}
+function rr(x,y,w,h,r){ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x,y,w,h,r);else ctx.rect(x,y,w,h)}
+function A(a){ctx.globalAlpha*=clamp(a)}
+function glow(c,b){ctx.shadowColor=c;ctx.shadowBlur=b}
+function slam(p,s,x,y,size,o={}){if(p<=0)return;ctx.save();ctx.translate(x,y);const k=lerp(o.from||2.2,1,eo(p));ctx.scale(k,k);A(p*2);if(o.g)glow(o.c||C.ink,o.g);txt(s,0,0,size,o);ctx.restore()}
+function pop(p,s,x,y,size,o={}){if(p<=0)return;ctx.save();A(p);if(o.g)glow(o.c||C.ink,o.g);txt(s,x,y+50*(1-back(p)),size,o);ctx.restore()}
+function bubble(s,x,y,rot,p,size=44,fill='#fff',ink='#1a1030'){if(p<=0)return;ctx.save();ctx.translate(x,y);ctx.rotate(rot);const k=back(clamp(p));ctx.scale(k,k);A(p*3);const w=tw(s,size,MONO)+60;rr(-w/2,-size*.95,w,size*1.9,size*.95);ctx.fillStyle=fill;glow('rgba(0,0,0,.5)',24);ctx.fill();glow('transparent',0);txt(s,0,2,size,{f:MONO,w:700,c:ink});ctx.restore()}
+
+/* ---------- data: put this video's constants and precomputed numbers here ---------- */
+const GLYPHS=(()=>{const r=rng(5),g=['½','Σ','%','×','≈','n','p','÷','=','∞','+','π'];return Array.from({length:30},(_,i)=>({s:g[i%g.length],x:r()*W,y:r()*(H+200),v:10+r()*26,z:28+r()*58,a:.05+r()*.08}))})();
+
+/* ---------- background ---------- */
+function bg(T){
+  const g=ctx.createRadialGradient(CX,H*.45,100,CX,H/2,1300);g.addColorStop(0,'#1b2060');g.addColorStop(1,C.bg);
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='rgba(140,150,255,.08)';ctx.lineWidth=2;ctx.beginPath();
+  const off=(T*18)%90;
+  for(let x=-90+off;x<W+90;x+=90){ctx.moveTo(x,0);ctx.lineTo(x,H)}
+  for(let y=-90+off;y<H+90;y+=90){ctx.moveTo(0,y);ctx.lineTo(W,y)}
+  ctx.stroke();
+  for(const q of GLYPHS){const y=H+100-((q.y+T*q.v)%(H+200));txt(q.s,q.x,y,q.z,{f:MONO,c:`rgba(170,180,255,${q.a})`})}
+  const v=ctx.createRadialGradient(CX,H/2,560,CX,H/2,1250);v.addColorStop(0,'rgba(5,6,24,0)');v.addColorStop(1,'rgba(5,6,24,.75)');
+  ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
+}
+
+function rise(p,fn,d=24){if(p<=0)return;ctx.save();A(p);ctx.translate(0,d*(1-eo(p)));fn();ctx.restore()}
+
+/* ---------- 3D clips rendered in Blender (assets/blender_kit.py). const coin=clip('shot_coin.mp4'); then drawClip(coin,t) in a scene ----------
+   The clip is a 30 fps MP4 where every frame is a keyframe, so playback follows the video clock and export seeks to the exact frame. */
+const CLIPS=[];
+function clip(src){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';const c={v,ready:false,want:0,used:false};
+  v.addEventListener('loadeddata',()=>{c.ready=true});fetch(src).then(r=>r.blob()).then(b=>{v.src=URL.createObjectURL(b)}).catch(()=>{v.src=src});CLIPS.push(c);return c}
+/* draw the clip's frame for t seconds into the clip (it holds its last frame afterwards). o: {x,y,w,h} to place it, default full frame */
+function drawClip(c,t,o={}){c.used=true;c.want=(Math.floor(clamp(t,0,Math.max(0,(c.v.duration||0)-.05))*30)+.5)/30;if(c.ready)ctx.drawImage(c.v,o.x||0,o.y||0,o.w||W,o.h||H)}
+/* live: keep each used clip running with the clock. Called every tick after the frame is drawn */
+function syncClips(){for(const c of CLIPS){const v=c.v;if(!c.ready)continue;
+  if(!c.used||!playing||exporting){if(!v.paused)v.pause();if(c.used&&Math.abs(v.currentTime-c.want)>.02)v.currentTime=c.want;continue}
+  v.playbackRate=speed;if(v.paused){v.currentTime=c.want;const p=v.play();if(p&&p.catch)p.catch(()=>{})}else if(Math.abs(v.currentTime-c.want)>.15)v.currentTime=c.want}}
+/* exact: after a frame(T) call, seek every clip that frame used and report whether a redraw is needed */
+async function settleClips(){let any=false;for(const c of CLIPS){if(!c.used)continue;any=true;
+  if(!c.ready)await new Promise(r=>c.v.addEventListener('loadeddata',r,{once:true}));if(!c.v.paused)c.v.pause();
+  if(Math.abs(c.v.currentTime-c.want)>.004)await new Promise(r=>{c.v.addEventListener('seeked',r,{once:true});c.v.currentTime=c.want})}return any}
+
+/* ---------- scenes: one function per scene; t = seconds since that scene started (at 1x) ---------- */
+function s1(t){
+  slam(P(t,.3,.22),'HOOK LINE?',CX,700,fit('HOOK LINE?',200,980,5),{ls:5,c:C.loss,g:40});
+  pop(P(t,1.4,.3),"HERE'S THE MATH.",CX,940,110,{ls:4,c:C.gold,g:30});
+  bubble('placeholder scene',CX,1150,-.04,P(t,2.0,.3),44);
+}
+
+/* ---------- end card: FOLLOW button, cursor click. Needs a scene of 4 s or more ---------- */
+function endCard(t,tagline){
+  const p1=P(t,.35,.3),p2=P(t,.6,.3),by=1010,click=2.4;
+  if(p1>0){ctx.save();A(p1);txt('FOR MORE',CX,470+60*(1-back(p1)),160,{ls:5});ctx.restore()}
+  if(p2>0){ctx.save();A(p2);glow(C.gold,34);txt('HIDDEN MATH',CX,665+60*(1-back(p2)),182,{ls:5,c:C.gold});ctx.restore()}
+  const sp=P(t,1.2,.4);ctx.save();A(sp);txt(tagline,CX,1280,84,{ls:5,c:C.dim});ctx.restore();
+  const bp=P(t,.15,.35),done=t>=click,press=1-.08*Math.sin(P(t,click-.12,.3)*Math.PI);
+  if(bp>0){ctx.save();ctx.translate(CX,by);const s=back(bp)*press;ctx.scale(s,s);A(bp);
+    rr(-330,-90,660,180,90);
+    if(done){ctx.fillStyle=C.panel;ctx.fill();ctx.strokeStyle=C.win;ctx.lineWidth=7;glow(C.win,34);ctx.stroke();glow('transparent',0);
+      txt('FOLLOWING',44,5,92,{c:C.win,ls:4});const k=eo(P(t,click,.3));ctx.strokeStyle=C.win;ctx.lineWidth=13;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(-248,2);ctx.lineTo(-248+24*Math.min(k*2,1),2+24*Math.min(k*2,1));if(k>.5)ctx.lineTo(-224+44*(k-.5)*2,26-52*(k-.5)*2);ctx.stroke()}
+    else{glow(C.gold,40+20*Math.sin(t*5));ctx.fillStyle=C.gold;ctx.fill();glow('transparent',0);txt('FOLLOW',0,6,104,{c:'#1a1300',ls:6})}
+    ctx.restore()}
+  if(done){const k=P(t,click,1.1);
+    for(let i=0;i<16;i++){const a=i/16*Math.PI*2+.2,d=120+eo(k)*(330+(i%3)*90);{ctx.save();A(1-k);ctx.translate(CX+Math.cos(a)*d*.85,by+Math.sin(a)*d*1.25);ctx.rotate(k*2*(i%2?1:-1));txt('½%×Σ≈+÷π'[i%8],0,0,66,{f:MONO,w:700,c:i%2?C.gold:C.win});ctx.restore()}}
+    const rp=P(t,click,.6),e=60*eo(rp);ctx.save();A(1-rp);ctx.strokeStyle=C.win;ctx.lineWidth=6;rr(CX-330-e,by-90-e,660+2*e,180+2*e,90+e);ctx.stroke();ctx.restore()}
+  const cp=P(t,1.3,.95);
+  if(cp>0&&t<click+.5){const e=eio(cp),cx=lerp(930,690,e),cy=lerp(1560,by+40,e);ctx.save();A(1-P(t,click+.2,.3));ctx.translate(cx,cy);const s=1.25*(done?1:1-.15*P(t,click-.12,.12));ctx.scale(s,s);
+    ctx.fillStyle='#fff';ctx.strokeStyle='#070921';ctx.lineWidth=5;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,62);ctx.lineTo(16,48);ctx.lineTo(28,76);ctx.lineTo(40,71);ctx.lineTo(28,44);ctx.lineTo(48,44);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore()}
+}
+
+/* ---------- timeline: d = seconds at 1x. With a voiceover, start each scene about 0.3 s before its first spoken word ---------- */
+const SC=[{n:'Hook',d:4,f:s1},{n:'Follow',d:4,f:t=>endCard(t,'IN EVERYDAY STUFF')}];
+let acc=0;SC.forEach(s=>{s.s=acc;acc+=s.d});const TOTAL=acc;
+const sceneAt=T=>{let i=SC.length-1;while(i>0&&T<SC[i].s)i--;return i};
+function frame(T){
+  ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.shadowBlur=0;ctx.setLineDash([]);for(const c of CLIPS)c.used=false;
+  bg(T);const s=SC[sceneAt(T)],t=T-s.s,fi=P(t,0,.2),fo=P(t,s.d-.25,.25),z=1+(1-eo(fi))*.03+fo*fo*.05;
+  ctx.save();ctx.translate(W/2,H/2);ctx.scale(z,z);ctx.translate(-W/2,-H/2);ctx.globalAlpha=Math.min(fi,1-fo);s.f(t);ctx.restore();
+}
+
+/* ---------- transport (voiceover is the master clock while it plays) ---------- */
+const $=id=>document.getElementById(id),seek=$('seek'),clock=$('clock'),playB=$('play'),scenesEl=$('scenes'),loopB=$('loopScene'),vo=$('vo'),big=$('bigplay'),muteB=$('mute');
+seek.max=TOTAL;
+let exporting=false,T=POSTER,playing=false,started=false,speed=SPEED,loopScene=false,last=performance.now();
+{const sel=$('speed');if(![...sel.options].some(o=>+o.value===SPEED))sel.add(new Option(SPEED+'×',SPEED));sel.value=SPEED}
+/* the recording is loaded as a blob so seeking always works, whatever the server supports */
+if(VO)fetch(VO).then(r=>r.blob()).then(b=>{vo.src=URL.createObjectURL(b)}).catch(()=>{vo.src=VO});
+/* video time <-> recording time, skipping the CUTS */
+const GAP=CUTS.reduce((a,c)=>a+c[1]-c[0],0);
+const aOf=t=>{let a=t;for(const c of CUTS)if(a>=c[0])a+=c[1]-c[0];return a};
+const tOf=a=>{let t=a;for(const c of CUTS){if(a>=c[1])t-=c[1]-c[0];else if(a>c[0])t-=a-c[0]}return t};
+const voDur=()=>VO&&isFinite(vo.duration)?vo.duration-GAP:0;
+function syncAudio(){if(T<voDur()-.05){try{vo.currentTime=aOf(T)}catch(e){}vo.playbackRate=speed;if(playing){const p=vo.play();if(p&&p.catch)p.catch(()=>{})}}else vo.pause()}
+function play(from){if(from!==undefined)T=from;else if(!started)T=0;started=true;playing=true;big.hidden=true;syncAudio()}
+function pause(){playing=false;vo.pause();mu.pause()}
+function toggle(){playing?pause():play()}
+function jump(x){T=clamp(x,0,TOTAL-.01);started=true;big.hidden=true;syncAudio()}
+const fmt=x=>Math.floor(x/60)+':'+String(Math.floor(x%60)).padStart(2,'0');
+SC.forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.innerHTML='<b>'+(i+1)+'</b>'+s.n;b.onclick=()=>{play(s.s);b.blur()};scenesEl.appendChild(b)});
+function ui(){playB.textContent=playing?'Pause':'Play';seek.value=T;clock.textContent=fmt(T/speed)+' / '+fmt(TOTAL/speed);const k=sceneAt(T);[...scenesEl.children].forEach((b,i)=>b.classList.toggle('on',i===k));loopB.classList.toggle('on',loopScene);muteB.textContent=vo.muted?'Sound off':'Sound on'}
+function tick(now){const dt=Math.min(.1,(now-last)/1000);last=now;if(exporting){requestAnimationFrame(tick);return}
+  if(playing){const k=sceneAt(T);
+    if(!vo.paused&&!vo.ended&&vo.readyState>2&&T<voDur()-.05){const a=vo.currentTime,c=CUTS.find(c=>a>=c[0]&&a<c[1]);if(c)vo.currentTime=c[1];T=tOf(a)}else T+=dt*speed;
+    if(loopScene&&T>=SC[k].s+SC[k].d){T=SC[k].s;syncAudio()}
+    if(T>=TOTAL){T=0;syncAudio()}}
+  syncMusic();frame(clamp(T,0,TOTAL-.001));syncClips();ui();requestAnimationFrame(tick)}
+playB.onclick=toggle;
+big.onclick=e=>{e.stopPropagation();play(0)};
+muteB.onclick=()=>{vo.muted=!vo.muted;mu.muted=vo.muted};
+$('restart').onclick=()=>play(0);
+seek.oninput=()=>{pause();jump(+seek.value)};
+$('speed').onchange=e=>{speed=+e.target.value;vo.playbackRate=speed};
+loopB.onclick=()=>{loopScene=!loopScene};
+$('stage').onclick=toggle;
+function setClean(on){document.body.classList.toggle('clean',on);
+  if(on){const p=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();if(p&&p.catch)p.catch(()=>{})}
+  else if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(()=>{})}
+$('clean').onclick=()=>{setClean(true);play(0)};
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)document.body.classList.remove('clean')});
+addEventListener('keydown',e=>{if(e.target.tagName==='SELECT')return;
+  if(e.key===' '){e.preventDefault();toggle()}
+  else if(e.key==='ArrowRight')jump(T+1);
+  else if(e.key==='ArrowLeft')jump(T-1);
+  else if(e.key==='h'||e.key==='H')setClean(!document.body.classList.contains('clean'));
+  else if(e.key==='Escape')setClean(false);
+  else if(e.key>='1'&&e.key<='9'&&SC[+e.key-1])play(SC[+e.key-1].s)});
+window.__seek=x=>{pause();started=true;big.hidden=true;T=x};
+
+/* ---------- music: a lo-fi backing track synthesised in code (nothing to license), ducked under the voice ----------
+   MUSIC.seed picks the song: key, tempo, chord progression, drum pattern, comping rhythm, keys tone and a short melodic motif.
+   It is written in video time, so beats land on the same frames at any speed.
+   buildMusic(sp,SR) returns the whole track for the video played at speed sp, already levelled against the voiceover. */
+let VOICE=null,VSR=24000,musicOn=true;
+const hashStr=t=>{let h=2166136261;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0};
+const SONGS=[ /* four bars of seventh chords and their bass notes, as MIDI numbers in C major / A minor */
+  {c:[[53,57,60,64],[52,55,59,62],[50,53,57,60],[48,52,55,59]],r:[41,40,38,36]},
+  {c:[[57,60,64,67],[53,57,60,64],[48,52,55,59],[55,59,62,64]],r:[45,41,36,43]},
+  {c:[[50,53,57,60],[55,59,62,65],[48,52,55,59],[57,60,64,67]],r:[38,43,36,45]},
+  {c:[[48,52,55,59],[57,60,64,67],[53,57,60,64],[55,59,62,64]],r:[36,45,41,43]},
+  {c:[[57,60,64,67],[52,55,59,62],[53,57,60,64],[48,52,55,59]],r:[45,40,41,36]},
+  {c:[[53,57,60,64],[55,59,62,64],[52,55,59,62],[57,60,64,67]],r:[41,43,40,45]}];
+function songOf(seed){const q=rng(hashStr(seed||document.title||'video')),pick=a=>a[Math.floor(q()*a.length)];
+  const motif=[];for(let i=0;i<16;i++)if(q()<.3)motif.push([i,Math.floor(q()*4)]);
+  return{prog:pick(SONGS),key:Math.floor(q()*7)-3,bpm:64+Math.floor(q()*15),kick:pick([[0,2],[0,2.5],[0,2,3.5],[0,1.5,2.5]]),hat:Math.floor(q()*3),
+    comp:pick([[0,2.5],[0,1.5,3],[0,2,3.5]]),h2:.15+q()*.35,ring:.26+q()*.14,rim:q()<.4,motif,motifAmp:motif.length?.045+q()*.03:0}}
+function buildMusic(sp,SR){
+  const G=songOf(MUSIC.seed),N=Math.ceil(TOTAL/sp*SR),o=new Float32Array(N),r=rng(hashStr(MUSIC.seed||document.title||'video')+7),beat=60/G.bpm/sp,bar=beat*4,mf=m=>440*Math.pow(2,(m+G.key-69)/12);
+  const tone=(t0,f,dur,amp,h2=0,ring=.3)=>{const a=Math.max(0,Math.floor(t0*SR)),b=Math.min(N,Math.floor((t0+dur)*SR)),w=2*Math.PI*f/SR,tau=dur*ring*SR,att=.004*SR;
+    for(let i=a;i<b;i++){const k=i-a;o[i]+=amp*Math.exp(-k/tau)*Math.min(1,k/att)*(Math.sin(w*k)+h2*Math.sin(2*w*k))}};
+  const kick=(t0,amp)=>{const a=Math.max(0,Math.floor(t0*SR)),n=Math.floor(.3*SR);let ph=0;for(let k=0;k<n&&a+k<N;k++){const tt=k/SR;ph+=2*Math.PI*(45+90*Math.exp(-tt*30))/SR;o[a+k]+=amp*Math.sin(ph)*Math.exp(-tt*11)}};
+  const noise=(t0,dur,amp,hp)=>{const a=Math.max(0,Math.floor(t0*SR)),n=Math.floor(dur*SR),tau=dur*.28*SR;let prev=0,lp=0;
+    for(let k=0;k<n&&a+k<N;k++){const x=r()*2-1;let y;if(hp){y=x-prev;prev=x}else{lp+=.35*(x-lp);y=lp}o[a+k]+=amp*y*Math.exp(-k/tau)}};
+  const drumsFrom=(SC.length>1?SC[1].s:0)/sp-bar/2,endAt=SC[SC.length-1].s/sp,bars=Math.ceil(TOTAL/sp/bar);
+  for(let b=0;b<bars;b++){const tb=b*bar,c=G.prog.c[b%4],root=G.prog.r[b%4],full=tb>=drumsFrom,kv=full?1:1.7;
+    if(tb>=endAt-beat){c.forEach(m=>tone(tb,mf(m),beat*6,.1,G.h2,G.ring));tone(tb,mf(root),beat*4,.2,.4);break}
+    G.comp.forEach((q,i)=>(i?c.slice(1):c).forEach(m=>tone(tb+beat*q,mf(m),beat*(i?1.3:2.5),(i?.06:.09)*kv,G.h2,G.ring)));
+    for(let e=0;e<8;e++){if((!full||G.hat===2)&&e%2)continue;noise(tb+e*beat/2+(e%2&&G.hat===1?beat*.08:0),G.hat===2?.09:.05,(e%2?.05:.09)*(full?1:.6)*(.8+.4*r()),true)}
+    if(!full){tone(tb,mf(root),beat*2,.15,.4);continue}
+    G.kick.forEach((q,i)=>{kick(tb+beat*q,i?.42:.5);tone(tb+beat*q,mf(root),beat*(i?1:1.5),i?.16:.22,.4)});
+    for(const q of[1,3]){if(G.rim){tone(tb+beat*q,820,.05,.14);noise(tb+beat*q,.04,.12,true)}else{noise(tb+beat*q,.16,.28,false);tone(tb+beat*q,190,.08,.12)}}
+    for(const [slot,idx] of G.motif){if(b%2!==(slot>>3))continue;tone(tb+(slot&7)*beat/2,mf(c[idx]+12),beat*.9,G.motifAmp,.15,.35)}}
+  for(const t of MUSIC.impacts){kick(t/sp,.7);tone(t/sp,55,1.2,.25,.5)}
+  /* master: soft low-pass and saturation for the lo-fi feel, fades at both ends */
+  let lp=0,sum=0;const fi=.3*SR,fo=1.2*SR;
+  for(let i=0;i<N;i++){lp+=.55*(o[i]-lp);let y=Math.tanh(lp*1.4)/1.4;y*=Math.min(1,i/fi,(N-i)/fo);o[i]=y;sum+=y*y}
+  const mRms=Math.sqrt(sum/N)||1;
+  /* level: MUSIC.under dB below the voice, times MUSIC.duck while it speaks. With no voiceover yet, a fixed quiet level. */
+  let gain=.03/mRms,env=null;const F=.01,nF=Math.ceil(TOTAL/F);
+  if(VOICE){const e=new Float32Array(nF),w=Math.floor(F*VSR);let mx=0;
+    for(let j=0;j<nF;j++){const a0=Math.floor(aOf(j*F)*VSR);let q=0;for(let k=0;k<w&&a0+k<VOICE.length;k++)q+=VOICE[a0+k]*VOICE[a0+k];e[j]=Math.sqrt(q/w);if(e[j]>mx)mx=e[j]}
+    let vs=0,vn=0;for(let j=0;j<nF;j++)if(e[j]>mx*.05){vs+=e[j]*e[j];vn++}
+    gain=Math.sqrt(vs/Math.max(1,vn))*Math.pow(10,MUSIC.under/20)/mRms;
+    env=new Float32Array(nF);let g=1;for(let j=0;j<nF;j++){let talk=false;for(let k=0;k<=8&&j+k<nF;k++)if(e[j+k]>mx*.05){talk=true;break}const tg=talk?MUSIC.duck:1;g+=(tg-g)*(tg<g?.3:.035);env[j]=g}}
+  for(let i=0;i<N;i++){const x=i/SR*sp/F,j=Math.min(nF-1,Math.floor(x));o[i]*=gain*(env?env[j]+(env[Math.min(nF-1,j+1)]-env[j])*(x-j):1)}
+  return o}
+function wavBlob(x,SR){const b=new DataView(new ArrayBuffer(44+x.length*2)),ws=(o,t)=>{for(let i=0;i<t.length;i++)b.setUint8(o+i,t.charCodeAt(i))};
+  ws(0,'RIFF');b.setUint32(4,36+x.length*2,true);ws(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,SR,true);b.setUint32(28,SR*2,true);b.setUint16(32,2,true);b.setUint16(34,16,true);ws(36,'data');b.setUint32(40,x.length*2,true);
+  for(let i=0;i<x.length;i++)b.setInt16(44+i*2,Math.round(clamp(x[i],-1,1)*32767),true);return new Blob([b],{type:'audio/wav'})}
+const mu=$('mu'),musicB=$('music');
+function loadMusic(){const old=mu.src;mu.src=URL.createObjectURL(wavBlob(buildMusic(speed,44100),44100));if(old.startsWith('blob:'))URL.revokeObjectURL(old)}
+/* the music file is built for the current speed, so it plays at rate 1 and follows the video clock */
+function syncMusic(){if(!mu.src||!musicOn||!playing||exporting){if(!mu.paused)mu.pause();return}
+  const want=T/speed;if(want>=(mu.duration||0)-.05){if(!mu.paused)mu.pause();return}
+  if(mu.paused){mu.currentTime=want;const p=mu.play();if(p&&p.catch)p.catch(()=>{})}else if(Math.abs(mu.currentTime-want)>.2)mu.currentTime=want}
+musicB.onclick=()=>{musicOn=!musicOn;musicB.textContent=musicOn?'Music on':'Music off'};
+$('speed').addEventListener('change',loadMusic);
+(VO?fetch(VO).then(r=>r.arrayBuffer()).then(b=>new OfflineAudioContext(1,1,24000).decodeAudioData(b)).then(ab=>{VOICE=ab.getChannelData(0);VSR=ab.sampleRate}):Promise.resolve()).catch(()=>{}).then(loadMusic);
+
+/* ---------- MP4 export (offline render with the voiceover and music; available when the page is served from this computer) ---------- */
+function wsola(x,sp){const N=2048,Hs=512,tol=480,win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/N);
+  const outLen=Math.ceil(x.length/sp)+N,y=new Float32Array(outLen),ws=new Float32Array(outLen);let prev=0;
+  for(let k=0;;k++){const outPos=k*Hs,target=Math.round(k*Hs*sp);if(target+N+tol>=x.length||outPos+N>=outLen)break;let best=target;
+    if(k>0){const nat=prev+Hs;let bestC=-Infinity;for(let d=-tol;d<=tol;d+=2){const pos=target+d;if(pos<0)continue;let c=0;for(let i=0;i<N;i+=4)c+=x[pos+i]*x[nat+i];if(c>bestC){bestC=c;best=pos}}}
+    for(let i=0;i<N;i++){y[outPos+i]+=x[best+i]*win[i];ws[outPos+i]+=win[i]}prev=best}
+  for(let i=0;i<outLen;i++)if(ws[i]>1e-3)y[i]/=ws[i];return y}
+const expB=$('export'),expS=$('expStatus');
+const loadScript=src=>new Promise((res,rej)=>{const el=document.createElement('script');el.src=src;el.onload=res;el.onerror=()=>rej(new Error('could not load '+src));document.head.appendChild(el)});
+async function exportMp4(){
+  if(exporting)return;const say=m=>{expS.hidden=false;expS.textContent=m};
+  try{
+    if(!window.VideoEncoder||!window.AudioEncoder)throw new Error('this browser cannot encode video; use Chrome');
+    pause();exporting=true;expB.disabled=true;say('Export: preparing');
+    if(!window.Mp4Muxer)await loadScript('mp4-muxer.js').catch(()=>loadScript('https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js'));
+    await document.fonts.ready;
+    const sp=speed,fps=30,SR=48000,outDur=TOTAL/sp,nF=Math.round(outDur*fps);
+    const hasA=!!VO||musicOn,mo={target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:'avc',width:W,height:H,frameRate:fps},fastStart:'in-memory'};
+    if(hasA)mo.audio={codec:'aac',numberOfChannels:2,sampleRate:SR};
+    const muxer=new Mp4Muxer.Muxer(mo);let err=null;
+    if(hasA){const total=Math.round(outDur*SR),pcm=new Float32Array(total);
+      if(VO){say('Export: voiceover');
+        const ab=await new OfflineAudioContext(2,1,SR).decodeAudioData(await (await fetch(VO)).arrayBuffer());
+        const c0=ab.getChannelData(0),c1=ab.numberOfChannels>1?ab.getChannelData(1):c0;let mono=new Float32Array(ab.length);
+        for(let i=0;i<mono.length;i++)mono[i]=(c0[i]+c1[i])/2;
+        for(const c of [...CUTS].reverse()){const cA=Math.round(c[0]*SR),cB=Math.min(mono.length,Math.round(c[1]*SR)),n=new Float32Array(mono.length-(cB-cA));n.set(mono.subarray(0,cA));n.set(mono.subarray(cB),cA);mono=n}
+        const st=sp===1?mono:wsola(mono,sp);pcm.set(st.subarray(0,Math.min(st.length,total)))}
+      if(musicOn){say('Export: music');const m=buildMusic(sp,SR);for(let i=0;i<total&&i<m.length;i++)pcm[i]=clamp(pcm[i]+m[i],-1,1)}
+      const aenc=new AudioEncoder({output:(c,m)=>muxer.addAudioChunk(c,m),error:e=>{err=e}});
+      aenc.configure({codec:'mp4a.40.2',numberOfChannels:2,sampleRate:SR,bitrate:160000});
+      for(let o=0;o<total;o+=4800){const n=Math.min(4800,total-o),data=new Float32Array(n*2);data.set(pcm.subarray(o,o+n),0);data.set(pcm.subarray(o,o+n),n);
+        const ad=new AudioData({format:'f32-planar',sampleRate:SR,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(o/SR*1e6),data});aenc.encode(ad);ad.close()}
+      await aenc.flush();if(err)throw err}
+    const venc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m),error:e=>{err=e}});
+    venc.configure({codec:'avc1.640028',width:W,height:H,bitrate:10000000,framerate:fps});
+    for(let i=0;i<nF;i++){const ft=Math.min(i/fps*sp,TOTAL-.001);frame(ft);if(await settleClips())frame(ft);
+      const vf=new VideoFrame(cv,{timestamp:Math.round(i/fps*1e6),duration:Math.round(1e6/fps)});venc.encode(vf,{keyFrame:i%(fps*2)===0});vf.close();
+      while(venc.encodeQueueSize>4)await new Promise(r=>setTimeout(r,1));
+      if(i%15===0){say('Export: frame '+(i+1)+' of '+nF);await new Promise(r=>setTimeout(r,0))}
+      if(err)throw err}
+    await venc.flush();if(err)throw err;muxer.finalize();
+    const blob=new Blob([muxer.target.buffer],{type:'video/mp4'}),a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download=(document.title.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'video')+'-'+sp+'x.mp4';a.textContent='Save '+a.download;
+    say('Export finished ('+(blob.size/1048576).toFixed(1)+' MB, '+outDur.toFixed(1)+' s at '+sp+'×). ');expS.appendChild(a);a.click();
+  }catch(e){say('Export failed: '+(e&&e.message||e))}
+  exporting=false;expB.disabled=false}
+if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){expB.hidden=false;expB.onclick=exportMp4;
+  /* build helpers, local only. __segments(): speech segments [start,end] found from the pauses in the recording */
+  window.__segments=async(file=VO,th=.035,minGap=.18)=>{const ab=await new OfflineAudioContext(1,1,24000).decodeAudioData(await (await fetch(file)).arrayBuffer()),x=ab.getChannelData(0),win=Math.round(ab.sampleRate*.02),e=[];let mx=0;
+    for(let i=0;i+win<=x.length;i+=win){let q=0;for(let j=0;j<win;j++)q+=x[i+j]*x[i+j];const r=Math.sqrt(q/win);e.push(r);if(r>mx)mx=r}
+    const segs=[],need=Math.round(minGap/.02);let st=-1,q=0;for(let i=0;i<e.length;i++){if(e[i]>mx*th){if(st<0)st=i;q=0}else if(st>=0&&++q>=need){segs.push([+(st*.02).toFixed(2),+((i-q+1)*.02).toFixed(2)]);st=-1;q=0}}
+    if(st>=0)segs.push([+(st*.02).toFixed(2),+(e.length*.02).toFixed(2)]);return{duration:+ab.duration.toFixed(2),segs}};
+  /* await __sheet([times]): contact sheet of frames laid over the page, for checking layout in one screenshot; __sheet() removes it */
+  window.__sheet=async(times,per=6,w=270)=>{pause();let o=$('sheet');if(o)o.remove();if(!times)return 0;o=document.createElement('canvas');o.id='sheet';const h=w*16/9,rows=Math.ceil(times.length/per);o.width=per*w;o.height=rows*h;
+    o.style.cssText='position:fixed;left:0;top:0;z-index:99;background:#000;width:'+per*w+'px;height:'+rows*h+'px';const c=o.getContext('2d');exporting=true; /* stops the live loop from moving the clips meanwhile */
+    try{for(let i=0;i<times.length;i++){const ft=Math.min(times[i],TOTAL-.001);frame(ft);if(await settleClips())frame(ft);c.drawImage(cv,(i%per)*w,Math.floor(i/per)*h,w,h)}}finally{exporting=false}document.body.appendChild(o);return times.length}}
+requestAnimationFrame(tick);
+if(document.fonts&&document.fonts.load){document.fonts.load('100px Anton');document.fonts.load('500 30px "JetBrains Mono"');document.fonts.load('700 30px "JetBrains Mono"');document.fonts.load('600 30px "Chakra Petch"')}
+</script>

@@ -1,0 +1,448 @@
+<meta charset="utf-8">
+<title>Shuffle Math Reel</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Chakra+Petch:wght@500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Layout: one 9:16 stage centred, a transport strip under it. Single dark look by choice (it is a video frame). */
+:root{
+  --bg:#070921; --panel:#12163f; --ink:#eef0ff; --dim:#8a92d4;
+  --win:#35e0c2; --loss:#ff4d6d; --gold:#ffc94a; --line:#2a3080;
+  --display:"Anton","Impact","Arial Narrow",sans-serif;
+  --ui:"Chakra Petch","Avenir Next","Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--ui);font-size:15px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px}
+.wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-family:var(--display);font-weight:400;font-size:26px;letter-spacing:.04em;margin:0;text-transform:uppercase}
+.head span{color:var(--dim);font-family:var(--mono);font-size:12px}
+.bigplay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:18px;background:var(--gold);color:#1a1300;border-color:var(--gold);padding:14px 24px;border-radius:999px;white-space:nowrap}
+.stage{position:relative;aspect-ratio:9/16;width:min(100%,max(240px,calc((100vh - 250px) * 9 / 16)));margin:0 auto;background:#000;border-radius:10px;overflow:hidden;cursor:pointer}
+canvas{display:block;width:100%;height:100%}
+.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+button,select{font:600 14px var(--ui);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover,select:hover{border-color:var(--dim)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+button.on{background:var(--gold);color:#1a1300;border-color:var(--gold)}
+#seek{flex:1 1 180px;min-width:0;accent-color:var(--gold)}
+#clock{font-family:var(--mono);font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;min-width:92px;text-align:right}
+.scenes{display:flex;gap:8px;flex-wrap:wrap}
+.scenes button{font-size:13px;padding:6px 10px}
+.scenes button b{font-family:var(--mono);color:var(--gold);margin-right:6px}
+.scenes button.on b{color:#1a1300}
+.note{color:var(--dim);font-size:13px;line-height:1.5;max-width:70ch;margin:0}
+kbd{font-family:var(--mono);font-size:12px;border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:var(--ink)}
+body.clean{padding:0}
+body.clean .chrome{display:none}
+body.clean .wrap{max-width:none;height:100%}
+body.clean .stage{position:fixed;inset:0;width:auto;border-radius:0;aspect-ratio:auto;display:grid;place-items:center;cursor:none}
+body.clean canvas{height:min(100vh,177.78vw);width:auto;aspect-ratio:9/16}
+</style>
+
+<div class="wrap">
+  <div class="head chrome"><h1>Shuffle Math Reel</h1><span>1080 &times; 1920 &middot; 9:16 &middot; 80 s at 1&times;</span></div>
+  <div class="stage" id="stage"><canvas id="c" width="1080" height="1920" aria-label="Animated video scenes"></canvas><button class="bigplay" id="bigplay" type="button">Play with sound</button><audio id="vo" preload="auto" src="shuffle-voiceover.mp3"></audio><audio id="mu" preload="auto"></audio></div>
+  <div class="bar chrome">
+    <button id="play" type="button">Pause</button>
+    <button id="restart" type="button">Restart</button>
+    <input id="seek" type="range" min="0" max="100" step="0.01" value="0" aria-label="Timeline">
+    <span id="clock">0:00 / 0:00</span>
+    <select id="speed" aria-label="Playback speed">
+      <option value="0.75">0.75&times;</option><option value="1">1&times;</option><option value="1.25">1.25&times;</option><option value="1.4" selected>1.4&times;</option><option value="1.5">1.5&times;</option>
+    </select>
+    <button id="mute" type="button">Sound on</button>
+    <button id="music" type="button">Music on</button>
+    <button id="loopScene" type="button">Loop scene</button>
+    <button id="clean" type="button">Clean view</button>
+    <button id="export" type="button" hidden>Export MP4</button>
+  </div>
+  <div class="scenes chrome" id="scenes"></div>
+  <p class="note chrome" id="expStatus" hidden></p>
+  <p class="note chrome">Scenes are timed to the voiceover. Clean view fills the screen with only the 9:16 frame and plays from the start with sound. <kbd>Space</kbd> play/pause &middot; <kbd>1</kbd>&ndash;<kbd>7</kbd> jump to a scene &middot; <kbd>&larr;</kbd> <kbd>&rarr;</kbd> nudge &middot; <kbd>H</kbd> or <kbd>Esc</kbd> leaves clean view.</p>
+</div>
+
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+const W=1080,H=1920,CX=540;
+const C={bg:'#0c0f2e',panel:'#12163f',ink:'#eef0ff',dim:'#8a92d4',win:'#35e0c2',loss:'#ff4d6d',gold:'#ffc94a'};
+const DISP='Anton, Impact, "Arial Narrow", sans-serif',MONO='"JetBrains Mono", Menlo, monospace',UIF='"Chakra Petch", "Avenir Next", sans-serif';
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const P=(t,s,d)=>clamp((t-s)/d);
+const eo=x=>1-Math.pow(1-x,3);
+const eio=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const back=x=>{const c=1.70158,c3=c+1;return 1+c3*Math.pow(x-1,3)+c*Math.pow(x-1,2)};
+const lerp=(a,b,x)=>a+(b-a)*x;
+function rng(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function txt(s,x,y,size,o={}){ctx.font=`${o.w||(o.f===MONO?500:400)} ${size}px ${o.f||DISP}`;ctx.textAlign=o.a||'center';ctx.textBaseline='middle';ctx.fillStyle=o.c||C.ink;try{ctx.letterSpacing=(o.ls||0)+'px'}catch(e){}ctx.fillText(s,x,y)}
+function tw(s,size,f){ctx.font=`${f===MONO?700:400} ${size}px ${f||DISP}`;try{ctx.letterSpacing='0px'}catch(e){}return ctx.measureText(s).width}
+const fit=(s,size,max,ls=0)=>{const w=tw(s,size)+ls*s.length;return w>max?size*max/w:size};
+function txt2(parts,x,y,size,ls=0){let w=0;const ws=parts.map(p=>{const k=tw(p[0],size)+ls*p[0].length;w+=k;return k});let cx=x-w/2;parts.forEach((p,i)=>{txt(p[0],cx,y,size,{c:p[1],a:'left',ls});cx+=ws[i]})}
+function rr(x,y,w,h,r){ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x,y,w,h,r);else ctx.rect(x,y,w,h)}
+function A(a){ctx.globalAlpha*=clamp(a)}
+function glow(c,b){ctx.shadowColor=c;ctx.shadowBlur=b}
+function slam(p,s,x,y,size,o={}){if(p<=0)return;ctx.save();ctx.translate(x,y);const k=lerp(o.from||2.2,1,eo(p));ctx.scale(k,k);A(p*2);if(o.g)glow(o.c||C.ink,o.g);txt(s,0,0,size,o);ctx.restore()}
+function pop(p,s,x,y,size,o={}){if(p<=0)return;ctx.save();A(p);if(o.g)glow(o.c||C.ink,o.g);txt(s,x,y+50*(1-back(p)),size,o);ctx.restore()}
+function bubble(s,x,y,rot,p,size=44,fill='#fff',ink='#1a1030'){if(p<=0)return;ctx.save();ctx.translate(x,y);ctx.rotate(rot);const k=back(clamp(p));ctx.scale(k,k);A(p*3);const w=tw(s,size,MONO)+60;rr(-w/2,-size*.95,w,size*1.9,size*.95);ctx.fillStyle=fill;glow('rgba(0,0,0,.5)',24);ctx.fill();glow('transparent',0);txt(s,0,2,size,{f:MONO,w:700,c:ink});ctx.restore()}
+
+/* ---------- data: 50 songs, 10 artists x 5. Tile id = artist*5 + song ---------- */
+const AC=['#35e0c2','#ffc94a','#5b9dff','#b78cff','#ff8a3d','#9be04e','#f070e0','#7fe3ff','#f1ead2','#c9a27a'],AL='ABCDEFGHIJ';
+const art=id=>id/5|0;
+function pairsOf(o){const a=[];for(let i=0;i<49;i++)if(art(o[i])===art(o[i+1]))a.push(i);return a}
+/* a truly random shuffle (seed picked so its repeats sit inside a row in both the 10-wide and 5-wide layouts) */
+let SHUF=[],PR=[];
+for(let seed=1;seed<20000;seed++){const r=rng(seed),o=Array.from({length:50},(_,i)=>i);for(let i=49;i>0;i--){const j=Math.floor(r()*(i+1));[o[i],o[j]]=[o[j],o[i]]}
+  const p=pairsOf(o);if(p.length>=4&&p.length<=5&&p.every(i=>i%5!==4)&&p.some(i=>i<10)&&p.some(i=>i>=30)){SHUF=o;PR=p;break}}
+const POS1=[];SHUF.forEach((id,pos)=>POS1[id]=pos);
+/* the spread-out shuffle: each artist evenly spaced from a random offset, plus a little jitter, then sorted */
+let VE=[],VJ=[],SPREAD=[];
+for(let seed=1;seed<20000;seed++){const r=rng(seed),ve=[],vj=[];
+  for(let a=0;a<10;a++){const off=r()*.2,ids=[0,1,2,3,4].map(k=>a*5+k).sort((x,y)=>POS1[x]-POS1[y]);ids.forEach((id,i)=>{ve[id]=off+i/5;vj[id]=ve[id]+(r()-.5)*.17})}
+  const o=Array.from({length:50},(_,i)=>i).sort((x,y)=>vj[x]-vj[y]);
+  if(pairsOf(o).length===0){VE=ve;VJ=vj;SPREAD=o;break}}
+const POS2=[];SPREAD.forEach((id,pos)=>POS2[id]=pos);
+const G10={cols:10,pitch:100,size:88,x0:46,y0:560},G5L={cols:5,pitch:90,size:80,x0:50,y0:360},G5R={cols:5,pitch:90,size:80,x0:590,y0:360};
+const gp=(pos,G)=>[G.x0+(pos%G.cols)*G.pitch+G.size/2,G.y0+Math.floor(pos/G.cols)*G.pitch+G.size/2];
+function tile(x,y,s,a,o={}){ctx.save();ctx.translate(x,y);if(o.rot)ctx.rotate(o.rot);if(o.sc!==undefined)ctx.scale(o.sc,o.sc);if(o.al!==undefined)A(o.al);
+  const w=o.w||s,h=o.h||s;rr(-w/2,-h/2,w,h,Math.min(w,h)*.2);ctx.fillStyle=AC[a];if(o.g)glow(AC[a],o.g);ctx.fill();glow('transparent',0);
+  const la=o.l===undefined?1:o.l;if(la>0){ctx.save();A(la);txt(AL[a],0,s*.04,s*.56,{c:'rgba(10,12,40,.82)'});ctx.restore()}ctx.restore()}
+function flag(i,G,p,t){if(p<=0)return;const [x1,y1]=gp(i,G),[x2]=gp(i+1,G),s=G.size,pad=7+(1-eo(p))*34;ctx.save();A(p*2);ctx.strokeStyle=C.loss;ctx.lineWidth=8;glow(C.loss,26+12*Math.sin(t*6+i));rr(x1-s/2-pad,y1-s/2-pad,x2-x1+s+2*pad,s+2*pad,s*.2+pad);ctx.stroke();ctx.restore()}
+const INPAIR=(()=>{const m=[];PR.forEach(i=>{m[SHUF[i]]=true;m[SHUF[i+1]]=true});return m})();
+const GLYPHS=(()=>{const r=rng(5),g=['½','Σ','%','×','≈','n','p','÷','=','∞','+','π'];return Array.from({length:30},(_,i)=>({s:g[i%g.length],x:r()*W,y:r()*(H+200),v:10+r()*26,z:28+r()*58,a:.05+r()*.08}))})();
+
+/* ---------- background ---------- */
+function bg(T){
+  const g=ctx.createRadialGradient(CX,H*.45,100,CX,H/2,1300);g.addColorStop(0,'#1b2060');g.addColorStop(1,C.bg);
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='rgba(140,150,255,.08)';ctx.lineWidth=2;ctx.beginPath();
+  const off=(T*18)%90;
+  for(let x=-90+off;x<W+90;x+=90){ctx.moveTo(x,0);ctx.lineTo(x,H)}
+  for(let y=-90+off;y<H+90;y+=90){ctx.moveTo(0,y);ctx.lineTo(W,y)}
+  ctx.stroke();
+  for(const q of GLYPHS){const y=H+100-((q.y+T*q.v)%(H+200));txt(q.s,q.x,y,q.z,{f:MONO,c:`rgba(170,180,255,${q.a})`})}
+  const v=ctx.createRadialGradient(CX,H/2,560,CX,H/2,1250);v.addColorStop(0,'rgba(5,6,24,0)');v.addColorStop(1,'rgba(5,6,24,.75)');
+  ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
+}
+
+/* ---------- scene 1: hook (same artist twice on a phone) ---------- */
+function shuffleIcon(x,y,s,col){ctx.save();ctx.translate(x,y);ctx.scale(s,s);ctx.strokeStyle=col;ctx.lineWidth=7;ctx.lineCap='round';ctx.lineJoin='round';
+  for(const k of[1,-1]){ctx.beginPath();ctx.moveTo(-34,-16*k);ctx.lineTo(-14,-16*k);ctx.bezierCurveTo(0,-16*k,0,16*k,14,16*k);ctx.lineTo(32,16*k);ctx.moveTo(22,16*k-10);ctx.lineTo(33,16*k);ctx.lineTo(22,16*k+10);ctx.stroke()}ctx.restore()}
+function nowPlaying(dx,track,al){ctx.save();ctx.translate(dx,0);A(al);
+  glow(AC[0],50);rr(CX-200,330,400,400,28);ctx.fillStyle=AC[0];ctx.fill();glow('transparent',0);
+  txt('A',CX,545,300,{c:'rgba(10,12,40,.82)'});
+  txt(track,CX,815,70,{ls:3});txt('ARTIST A',CX,890,40,{f:MONO,w:700,c:AC[0]});ctx.restore()}
+function s1(t){
+  const sl=eio(P(t,1.6,.4)),st=t-4.6;let sh=0;if(st>0&&st<.3)sh=(1-st/.3)*20;
+  ctx.save();ctx.translate(Math.sin(t*90)*sh,Math.cos(t*70)*sh);
+  rr(250,170,580,1060,72);ctx.fillStyle='#05061a';ctx.fill();ctx.lineWidth=6;ctx.strokeStyle='#3a41a0';ctx.stroke();
+  rr(470,196,140,26,13);ctx.fillStyle='#1a1f55';ctx.fill();
+  txt('PLAYING FROM PLAYLIST',CX,276,26,{f:MONO,c:C.dim,ls:2});
+  ctx.save();rr(256,300,568,640,0);ctx.clip();nowPlaying(-580*sl,'TRACK 07',1-sl);nowPlaying(580*(1-sl),'TRACK 31',sl);ctx.restore();
+  ctx.fillStyle='#262c6e';rr(330,968,420,8,4);ctx.fill();ctx.fillStyle=C.ink;rr(330,968,420*(sl>0?.03+.02*(t-1.6):.93+.03*t),8,4);ctx.fill();
+  shuffleIcon(350,1090,1,C.win);ctx.fillStyle=C.win;ctx.beginPath();ctx.arc(350,1128,5,0,7);ctx.fill();
+  ctx.fillStyle=C.ink;ctx.beginPath();ctx.arc(CX,1090,54,0,7);ctx.fill();ctx.fillStyle='#05061a';ctx.fillRect(522,1066,12,48);ctx.fillRect(546,1066,12,48);
+  ctx.fillStyle=C.ink;ctx.beginPath();ctx.moveTo(700,1068);ctx.lineTo(736,1090);ctx.lineTo(700,1112);ctx.closePath();ctx.fill();ctx.fillRect(738,1068,8,44);
+  bubble('SAME ARTIST ×2',760,330,.1,P(t,2.8,.25),46,C.loss,'#2a0410');
+  const cp=P(t,4.6,.2),struck=P(t,6.5,.25);
+  if(cp>0){const s='SHUFFLE IS BROKEN?',z=fit(s,128,980,3);ctx.save();ctx.translate(CX,1390);const k=lerp(2.6,1,eo(cp));ctx.scale(k,k);
+    ctx.save();A(cp*2*lerp(1,.4,struck));glow(C.loss,40);txt(s,0,0,z,{c:C.loss,ls:3});ctx.restore();
+    if(struck>0){ctx.strokeStyle=C.gold;ctx.lineWidth=20;ctx.lineCap='round';glow(C.gold,26);ctx.beginPath();ctx.moveTo(-480,16);ctx.lineTo(-480+960*eo(struck),-16);ctx.stroke()}ctx.restore()}
+  {const s='NOPE. TOO RANDOM.',z=fit(s,132,980,3),w=tw(s,z)+3*s.length,w1=tw('NOPE. ',z)+18,x=CX-w/2;
+    pop(P(t,6.5,.25),'NOPE.',x,1560,z,{c:C.gold,ls:3,g:30,a:'left'});pop(P(t,7.9,.25),'TOO RANDOM.',x+w1,1560,z,{c:C.gold,ls:3,g:30,a:'left'})}
+  ctx.restore();
+}
+
+/* ---------- scene 2: the playlist and the 98% ---------- */
+function s2(t){
+  const t2=P(t,7.2,.3),cnt=Math.round(50*P(t,.4,2.0));
+  ctx.save();A(P(t,.15,.3)*(1-t2));txt(cnt+' SONGS',CX,290,180,{ls:5});ctx.restore();
+  {const sA='10 ARTISTS ',sB='× 5 SONGS EACH',wA=tw(sA,46,MONO),wB=tw(sB,46,MONO),x0=CX-(wA+wB)/2;
+    ctx.save();A(P(t,3.6,.3)*(1-t2));txt(sA,x0,440,46,{f:MONO,w:700,c:C.gold,a:'left'});ctx.restore();
+    ctx.save();A(P(t,5.35,.3)*(1-t2));txt(sB,x0+wA,440,46,{f:MONO,w:700,c:C.gold,a:'left'});ctx.restore()}
+  if(t2>0){shuffleIcon(CX,170,1.6+.3*Math.sin(P(t,7.35,1.8)*Math.PI),C.win);slam(t2,'TRULY RANDOM',CX,310,150,{ls:5,from:1.6});
+    ctx.save();A(P(t,8.3,.4));txt('every order equally likely',CX,440,42,{f:MONO,c:C.dim});ctx.restore()}
+  for(let id=0;id<50;id++){const a=art(id),k=id%5,p=P(t,.4+a*.16+k*.08,.25);if(p<=0)continue;
+    const [x0,y0]=gp(k*10+a,G10),[x1,y1]=gp(POS1[id],G10),q=eio(P(t,7.35+((id*7)%50)/50*.7,1.2)),arc=Math.sin(q*Math.PI);
+    const bump=1+.16*Math.sin(P(t,3.6+a*.1,.4)*Math.PI)+.16*Math.sin(P(t,5.35+k*.15,.4)*Math.PI);
+    tile(lerp(x0,x1,q),lerp(y0,y1,q)-arc*(50+(id%5)*26),88,a,{sc:back(p)*bump*(1+arc*.15),al:p*2,rot:arc*.7*(id%2?1:-1)})}
+  PR.forEach((i,j)=>flag(i,G10,P(t,12.9+j*.18,.3)*(1-P(t,14.5,.3)*.6),t));
+  pop(P(t,11.5,.3),'SAME ARTIST',CX,1180,104,{ls:4});
+  pop(P(t,12.9,.3),'BACK TO BACK?',CX,1300,104,{ls:4});
+  const pp=P(t,14.75,.8);
+  if(pp>0){ctx.save();A(pp*3);const k=lerp(1.5,1,eo(P(t,14.75,.3)));ctx.translate(CX,1520);ctx.scale(k,k);glow(C.gold,50);txt('≈'+Math.round(98*eo(pp))+'%',0,0,290,{c:C.gold,ls:4});ctx.restore();
+    ctx.save();A(P(t,15.5,.3));txt('of truly random shuffles',CX,1700,40,{f:MONO,c:C.dim});ctx.restore()}
+}
+
+/* ---------- scene 3: clumpy ---------- */
+function s3(t){
+  slam(P(t,.4,.22),'REAL RANDOM',CX,255,150,{ls:5});
+  slam(P(t,1.45,.22),'IS CLUMPY',CX,420,176,{ls:6,c:C.gold,g:34});
+  const dim=P(t,1.6,.5);
+  for(let id=0;id<50;id++){const [x,y]=gp(POS1[id],G10),hit=INPAIR[id];let sc=1;
+    if(hit){const j=PR.findIndex(i=>SHUF[i]===id||SHUF[i+1]===id);sc=1+.14*Math.sin(P(t,1.6+j*.3,.35)*Math.PI)}
+    tile(x,y,88,art(id),{al:hit?1:1-dim*.62,sc})}
+  PR.forEach((i,j)=>flag(i,G10,P(t,1.6+j*.3,.3),t));
+  bubble(PR.length+' REPEATS IN ONE SHUFFLE',CX,1150,0,P(t,3.1,.3),40,C.loss,'#2a0410');
+  rise(P(t,4.8,.35),()=>txt('YOUR BRAIN EXPECTS',CX,1290,72,{ls:4,c:C.dim}));
+  for(let i=0;i<10;i++){const p=P(t,6.5+i*.07,.25);if(p>0)tile(CX+(i-4.5)*96,1400,80,i,{sc:back(p),al:p*2})}
+  rise(P(t,7.3,.35),()=>txt('evenly mixed',CX,1492,40,{f:MONO,c:C.win}));
+  const bp=P(t,8.8,.3);
+  if(bp>0){ctx.save();A(bp);const z=84;txt2([['SO A CLUMP FEELS LIKE A ',C.ink],['BUG',C.loss]],CX,1630+40*(1-back(bp)),z,3);ctx.restore()}
+  const [fx,fy]=gp(PR[2]+1,G10);bubble('BUG?!',clamp(fx+90,160,920),fy-78,-.12,P(t,10.0,.25),50,C.gold,'#1a1300');
+}
+function rise(p,fn,d=24){if(p<=0)return;ctx.save();A(p);ctx.translate(0,d*(1-eo(p)));fn();ctx.restore()}
+
+/* ---------- scene 4: the iPod, 2005 ---------- */
+function ipod(cx,cy,sc,smart){ctx.save();ctx.translate(cx,cy);ctx.scale(sc,sc);
+  glow('rgba(190,200,255,.35)',70);rr(-220,-370,440,740,50);const g=ctx.createLinearGradient(0,-370,0,370);g.addColorStop(0,'#ffffff');g.addColorStop(1,'#d5d8e6');ctx.fillStyle=g;ctx.fill();glow('transparent',0);
+  rr(-172,-326,344,268,14);ctx.fillStyle='#20233a';ctx.fill();rr(-164,-318,328,252,8);ctx.fillStyle='#eef4ff';ctx.fill();
+  ctx.fillStyle='#c9d6f2';ctx.fillRect(-164,-318,328,40);txt('iPod',0,-297,26,{f:UIF,w:600,c:'#2a2f4a'});
+  const rows=['Music','Photos','Extras','Settings',smart>.5?'Smart Shuffle':'Shuffle Songs'];
+  rows.forEach((s,i)=>{const y=-256+i*42,on=i===4;if(on){ctx.fillStyle=smart>.5?'#12a88c':'#3b7bea';ctx.fillRect(-164,y-21,328,42)}
+    txt(s,-148,y+1,27,{f:UIF,w:600,c:on?'#fff':'#2a2f4a',a:'left'});txt(on&&smart>.5?'ON':'>',148,y+1,24,{f:UIF,w:600,c:on?'#fff':'#8088a8',a:'right'})});
+  ctx.beginPath();ctx.arc(0,160,152,0,7);ctx.fillStyle='#eceef5';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#c4c8d8';ctx.stroke();
+  ctx.beginPath();ctx.arc(0,160,56,0,7);ctx.fillStyle='#fbfcff';ctx.fill();ctx.stroke();
+  txt('MENU',0,52,24,{f:UIF,w:600,c:'#9aa0b8'});
+  ctx.fillStyle='#9aa0b8';ctx.beginPath();ctx.moveTo(-10,258);ctx.lineTo(6,268);ctx.lineTo(-10,278);ctx.closePath();ctx.fill();ctx.fillRect(10,258,5,20);ctx.fillRect(19,258,5,20);
+  for(const k of[1,-1]){ctx.beginPath();ctx.moveTo(k*98,150);ctx.lineTo(k*114,160);ctx.lineTo(k*98,170);ctx.closePath();ctx.fill();ctx.beginPath();ctx.moveTo(k*112,150);ctx.lineTo(k*128,160);ctx.lineTo(k*112,170);ctx.closePath();ctx.fill()}
+  ctx.restore()}
+function s4(t){
+  slam(P(t,.6,.22),'2005',CX,235,240,{c:C.gold,ls:8,g:36});
+  const ip=P(t,.15,.45),sm=P(t,6.9,.35);
+  if(ip>0){ctx.save();A(ip*2);ipod(CX,770+500*(1-back(ip)),1+.03*Math.sin(P(t,6.9,.4)*Math.PI),sm);ctx.restore()}
+  bubble('RIGGED!',195,520,-.12,P(t,4.2,.25),50,C.loss,'#2a0410');
+  bubble('AGAIN?!',890,650,.1,P(t,2.9,.25),50);
+  bubble('not random',185,930,.07,P(t,3.5,.25),40);
+  const pp=P(t,5.9,.35);
+  if(pp>0){ctx.save();ctx.translate(CX,1225);const k=back(pp);ctx.scale(k,k);A(pp*2);rr(-330,-58,660,116,58);ctx.fillStyle=C.panel;ctx.fill();ctx.lineWidth=5;ctx.strokeStyle=sm>0?C.win:'#2a3080';ctx.stroke();
+    txt('SMART SHUFFLE',-286,4,64,{a:'left',ls:3});const e=eo(sm);rr(160,-30,126,60,30);ctx.fillStyle=sm>.5?C.win:'#2a3080';ctx.fill();ctx.beginPath();ctx.arc(190+66*e,0,23,0,7);ctx.fillStyle='#fff';ctx.fill();ctx.restore()}
+  slam(P(t,10.4,.22),'LESS RANDOM',CX,1385,140,{ls:5,from:1.7});
+  rise(P(t,11.3,.3),()=>txt('TO FEEL',CX,1490,60,{ls:8,c:C.dim}));
+  slam(P(t,11.9,.22),'MORE RANDOM',CX,1600,150,{ls:5,c:C.gold,g:34,from:1.7});
+  rise(P(t,8.6,.35),()=>txt('— STEVE JOBS, 2005',CX,1715,38,{f:MONO,c:C.dim,ls:2}));
+}
+
+/* ---------- scene 5: the 2014 rewrite (grid -> one lane per artist -> spread -> jitter -> grid) ---------- */
+const LN={x0:130,span:880,y0:560,ph:70};
+function s5(t){
+  const o1=P(t,.2,.3)*(1-P(t,3.0,.3));
+  ctx.save();A(o1);txt('SAME COMPLAINTS',CX,330,fit('SAME COMPLAINTS',140,980,4),{ls:4});ctx.restore();
+  slam(P(t,3.9,.22),'2014',CX,250,220,{c:C.gold,ls:8,g:36});
+  rise(P(t,5.9,.35),()=>txt('SHUFFLE, REWRITTEN',CX,425,96,{ls:4}));
+  const la=P(t,7.0,.5)*(1-P(t,14.4,.4));
+  if(la>0){ctx.save();A(la);for(let a=0;a<10;a++){const y=LN.y0+a*LN.ph+35;ctx.fillStyle='rgba(140,150,255,.16)';ctx.fillRect(LN.x0-16,y-1,LN.span+32,2);txt(AL[a],70,y+2,44,{c:AC[a]})}ctx.restore()}
+  const b=eio(P(t,8.8,1.6)),c=P(t,12.1,1.4);
+  for(let id=0;id<50;id++){const a=art(id),st=((id*7)%50)/50*.6;
+    const late=t>=14.4,m=late?1-eio(P(t,14.4+st,1.1)):eio(P(t,6.3+st,1.1));
+    const [gx,gy]=gp(late?POS2[id]:POS1[id],G10);
+    const v=lerp(lerp(POS1[id]/49,VE[id],b),VJ[id],eo(c))+.012*Math.sin(t*34+id*2.1)*Math.sin(c*Math.PI);
+    const lx=LN.x0+clamp(v,-.03,1.05)*LN.span,ly=LN.y0+a*LN.ph+35;
+    tile(lerp(gx,lx,m),lerp(gy,ly,m),88,a,{w:lerp(88,14,m),h:lerp(88,50,m),l:1-m*3,g:m>.9&&c>0&&c<1?14:0})}
+  if(t<6.4)PR.forEach(i=>flag(i,G10,1-P(t,5.6,.6),t));
+  bubble('AGAIN?!',850,520,.1,P(t,.7,.25)*(1-P(t,3.0,.25)),50);
+  bubble('shuffle is broken',300,1120,-.06,P(t,1.4,.25)*(1-P(t,3.0,.25)),42,C.loss,'#2a0410');
+  const so=1-P(t,14.1,.3);
+  const step=(p,n,s,y,col)=>{if(p<=0)return;ctx.save();A(p*so);ctx.translate(0,30*(1-eo(p)));const z=fit(s,78,820,3),w=tw(s,z)+3*s.length,x=CX-(w+110)/2;
+    ctx.beginPath();ctx.arc(x+40,y,40,0,7);ctx.fillStyle=col;ctx.fill();txt(n,x+40,y+4,54,{c:'#0c0f2e'});txt(s,x+110,y+4,z,{a:'left',ls:3,c:col});ctx.restore()};
+  step(P(t,8.6,.35),'1','SPREAD EACH ARTIST OUT',1400,C.win);
+  step(P(t,11.9,.35),'2','ADD A LITTLE RANDOMNESS',1520,C.gold);
+  bubble('0 REPEATS',CX,1140,0,P(t,16.3,.3),40,C.win,'#042a22');
+  slam(P(t,15.3,.22),'LOOKS RANDOM.',CX,1310,140,{ls:5,from:1.7});
+  slam(P(t,17.1,.22),'ACTUALLY DESIGNED.',CX,1480,fit('ACTUALLY DESIGNED.',150,980,4),{ls:4,c:C.gold,g:34,from:1.7});
+}
+
+/* ---------- scene 6: split screen ---------- */
+function s6(t){
+  slam(P(t,.3,.22),'TRULY RANDOM',290,205,74,{c:C.loss,ls:3,from:1.6});
+  slam(P(t,.8,.22),'FEELS RANDOM',810,205,74,{c:C.win,ls:3,from:1.6});
+  rise(P(t,.6,.3),()=>txt('clumpy',290,278,36,{f:MONO,c:C.dim}));
+  rise(P(t,1.1,.3),()=>txt('spread out',810,278,36,{f:MONO,c:C.dim}));
+  ctx.save();A(P(t,.2,.4));ctx.strokeStyle='rgba(140,150,255,.4)';ctx.lineWidth=4;ctx.setLineDash([14,14]);ctx.beginPath();ctx.moveTo(CX,170);ctx.lineTo(CX,1350);ctx.stroke();ctx.restore();
+  const dim=P(t,1.5,.5);
+  for(let id=0;id<50;id++){
+    const r1=Math.floor(POS1[id]/5),p1=P(t,.3+r1*.06,.3),[x1,y1]=gp(POS1[id],G5L);if(p1>0)tile(x1,y1,80,art(id),{sc:back(p1),al:p1*2*(INPAIR[id]?1:1-dim*.5)});
+    const r2=Math.floor(POS2[id]/5),p2=P(t,.8+r2*.06,.3),[x2,y2]=gp(POS2[id],G5R);if(p2>0)tile(x2,y2,80,art(id),{sc:back(p2),al:p2*2})}
+  PR.forEach((i,j)=>flag(i,G5L,P(t,1.5+j*.15,.3),t));
+  const sw=t<4.5?0:P((t-4.5)%3,0,1.1);
+  if(sw>0&&sw<1){ctx.save();rr(G5R.x0-10,G5R.y0-10,460,910,20);ctx.clip();const y=lerp(G5R.y0-200,G5R.y0+1100,sw);ctx.translate(810,y);ctx.rotate(-.35);
+    const g=ctx.createLinearGradient(0,-90,0,90);g.addColorStop(0,'rgba(255,255,255,0)');g.addColorStop(.5,'rgba(255,255,255,.55)');g.addColorStop(1,'rgba(255,255,255,0)');ctx.fillStyle=g;ctx.fillRect(-400,-90,800,180);ctx.restore()}
+  bubble(PR.length+' REPEATS',290,1322,0,P(t,2.0,.3),40,C.loss,'#2a0410');
+  bubble('0 REPEATS',810,1322,0,P(t,2.4,.3),40,C.win,'#042a22');
+  pop(P(t,3.0,.3),'RANDOM, WITH THE',CX,1460,92,{ls:4});
+  slam(P(t,4.5,.22),'CLUMPS SANDED OFF',CX,1595,fit('CLUMPS SANDED OFF',140,980,4),{ls:4,c:C.gold,g:34,from:1.7});
+}
+
+/* ---------- scene 7: follow ---------- */
+function s7(t){
+  const p1=P(t,.35,.3),p2=P(t,.6,.3),by=1010,click=2.4;
+  if(p1>0){ctx.save();A(p1);txt('FOR MORE',CX,470+60*(1-back(p1)),160,{ls:5});ctx.restore()}
+  if(p2>0){ctx.save();A(p2);glow(C.gold,34);txt('HIDDEN MATH',CX,665+60*(1-back(p2)),182,{ls:5,c:C.gold});ctx.restore()}
+  const sp=P(t,1.2,.4);ctx.save();A(sp);txt('IN EVERYDAY STUFF',CX,1280,84,{ls:5,c:C.dim});ctx.restore();
+  const bp=P(t,.15,.35),done=t>=click,press=1-.08*Math.sin(P(t,click-.12,.3)*Math.PI);
+  if(bp>0){ctx.save();ctx.translate(CX,by);const s=back(bp)*press;ctx.scale(s,s);A(bp);
+    rr(-330,-90,660,180,90);
+    if(done){ctx.fillStyle=C.panel;ctx.fill();ctx.strokeStyle=C.win;ctx.lineWidth=7;glow(C.win,34);ctx.stroke();glow('transparent',0);
+      txt('FOLLOWING',44,5,92,{c:C.win,ls:4});const k=eo(P(t,click,.3));ctx.strokeStyle=C.win;ctx.lineWidth=13;ctx.lineCap='round';ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(-248,2);ctx.lineTo(-248+24*Math.min(k*2,1),2+24*Math.min(k*2,1));if(k>.5)ctx.lineTo(-224+44*(k-.5)*2,26-52*(k-.5)*2);ctx.stroke()}
+    else{glow(C.gold,40+20*Math.sin(t*5));ctx.fillStyle=C.gold;ctx.fill();glow('transparent',0);txt('FOLLOW',0,6,104,{c:'#1a1300',ls:6})}
+    ctx.restore()}
+  if(done){const k=P(t,click,1.1);
+    for(let i=0;i<16;i++){const a=i/16*Math.PI*2+.2,d=120+eo(k)*(330+(i%3)*90);tile(CX+Math.cos(a)*d*.85,by+Math.sin(a)*d*1.25,58,i%10,{al:1-k,rot:k*2*(i%2?1:-1)})}
+    const rp=P(t,click,.6),e=60*eo(rp);ctx.save();A(1-rp);ctx.strokeStyle=C.win;ctx.lineWidth=6;rr(CX-330-e,by-90-e,660+2*e,180+2*e,90+e);ctx.stroke();ctx.restore()}
+  const cp=P(t,1.3,.95);
+  if(cp>0&&t<click+.5){const e=eio(cp),cx=lerp(930,690,e),cy=lerp(1560,by+40,e);ctx.save();A(1-P(t,click+.2,.3));ctx.translate(cx,cy);const s=1.25*(done?1:1-.15*P(t,click-.12,.12));ctx.scale(s,s);
+    ctx.fillStyle='#fff';ctx.strokeStyle='#070921';ctx.lineWidth=5;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,62);ctx.lineTo(16,48);ctx.lineTo(28,76);ctx.lineTo(40,71);ctx.lineTo(28,44);ctx.lineTo(48,44);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore()}
+}
+
+/* ---------- timeline (scene starts sit just before each spoken section of the voiceover) ---------- */
+const SC=[{n:'Hook',d:9.75,f:s1},{n:'Playlist',d:17,f:s2},{n:'Clumpy',d:11,f:s3},{n:'iPod 2005',d:13.35,f:s4},{n:'2014 rewrite',d:19.1,f:s5},{n:'Split',d:6.2,f:s6},{n:'Follow',d:4,f:s7}];
+let acc=0;SC.forEach(s=>{s.s=acc;acc+=s.d});const TOTAL=acc;
+const sceneAt=T=>{let i=SC.length-1;while(i>0&&T<SC[i].s)i--;return i};
+function frame(T){
+  ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.shadowBlur=0;ctx.setLineDash([]);
+  bg(T);const s=SC[sceneAt(T)],t=T-s.s,fi=P(t,0,.2),fo=P(t,s.d-.25,.25),z=1+(1-eo(fi))*.03+fo*fo*.05;
+  ctx.save();ctx.translate(W/2,H/2);ctx.scale(z,z);ctx.translate(-W/2,-H/2);ctx.globalAlpha=Math.min(fi,1-fo);s.f(t);ctx.restore();
+}
+
+/* ---------- transport (voiceover is the master clock while it plays) ---------- */
+const $=id=>document.getElementById(id),seek=$('seek'),clock=$('clock'),playB=$('play'),scenesEl=$('scenes'),loopB=$('loopScene'),vo=$('vo'),big=$('bigplay'),muteB=$('mute');
+seek.max=TOTAL;
+let exporting=false,T=5.6,playing=false,started=false,speed=1.4,loopScene=false,last=performance.now();
+vo.addEventListener('error',()=>{if(vo.dataset.fb)return;vo.dataset.fb='1';fetch('shuffle-voiceover.mp3').then(r=>r.blob()).then(b=>{vo.src=URL.createObjectURL(b)}).catch(()=>{})});
+const CUT0=76.5,CUT1=81.5,GAP=CUT1-CUT0; /* silence in the recording that playback and export skip */
+const voDur=()=>isFinite(vo.duration)?vo.duration-GAP:0;
+function syncAudio(){if(T<voDur()-.05){try{vo.currentTime=T<CUT0?T:T+GAP}catch(e){}vo.playbackRate=speed;if(playing){const p=vo.play();if(p&&p.catch)p.catch(()=>{})}}else vo.pause()}
+function play(from){if(from!==undefined)T=from;else if(!started)T=0;started=true;playing=true;big.hidden=true;syncAudio()}
+function pause(){playing=false;vo.pause();mu.pause()}
+function toggle(){playing?pause():play()}
+function jump(x){T=clamp(x,0,TOTAL-.01);started=true;big.hidden=true;syncAudio()}
+const fmt=x=>Math.floor(x/60)+':'+String(Math.floor(x%60)).padStart(2,'0');
+SC.forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.innerHTML='<b>'+(i+1)+'</b>'+s.n;b.onclick=()=>{play(s.s);b.blur()};scenesEl.appendChild(b)});
+function ui(){playB.textContent=playing?'Pause':'Play';seek.value=T;clock.textContent=fmt(T/speed)+' / '+fmt(TOTAL/speed);const k=sceneAt(T);[...scenesEl.children].forEach((b,i)=>b.classList.toggle('on',i===k));loopB.classList.toggle('on',loopScene);muteB.textContent=vo.muted?'Sound off':'Sound on'}
+function tick(now){const dt=Math.min(.1,(now-last)/1000);last=now;if(exporting){requestAnimationFrame(tick);return}
+  if(playing){const k=sceneAt(T);
+    if(!vo.paused&&!vo.ended&&vo.readyState>2&&T<voDur()-.05){const a=vo.currentTime;if(a>=CUT0&&a<CUT1){vo.currentTime=CUT1;T=CUT0}else T=a<CUT0?a:a-GAP}else T+=dt*speed;
+    if(loopScene&&T>=SC[k].s+SC[k].d){T=SC[k].s;syncAudio()}
+    if(T>=TOTAL){T=0;syncAudio()}}
+  syncMusic();frame(clamp(T,0,TOTAL-.001));ui();requestAnimationFrame(tick)}
+playB.onclick=toggle;
+big.onclick=e=>{e.stopPropagation();play(0)};
+muteB.onclick=()=>{vo.muted=!vo.muted};
+$('restart').onclick=()=>play(0);
+seek.oninput=()=>{pause();jump(+seek.value)};
+$('speed').onchange=e=>{speed=+e.target.value;vo.playbackRate=speed};
+loopB.onclick=()=>{loopScene=!loopScene};
+$('stage').onclick=toggle;
+function setClean(on){document.body.classList.toggle('clean',on);
+  if(on){const p=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();if(p&&p.catch)p.catch(()=>{})}
+  else if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(()=>{})}
+$('clean').onclick=()=>{setClean(true);play(0)};
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)document.body.classList.remove('clean')});
+addEventListener('keydown',e=>{if(e.target.tagName==='SELECT')return;
+  if(e.key===' '){e.preventDefault();toggle()}
+  else if(e.key==='ArrowRight')jump(T+1);
+  else if(e.key==='ArrowLeft')jump(T-1);
+  else if(e.key==='h'||e.key==='H')setClean(!document.body.classList.contains('clean'));
+  else if(e.key==='Escape')setClean(false);
+  else if(e.key>='1'&&e.key<='7')play(SC[+e.key-1].s)});
+window.__seek=x=>{pause();started=true;big.hidden=true;T=x};
+
+/* ---------- music: a lo-fi backing loop synthesised in code (nothing to license), ducked under the voice ----------
+   Written in video time, so beats land on the same frames at any speed; the tempo is 70 BPM at 1x (98 BPM at 1.4x).
+   buildMusic(sp,SR) returns the whole track for a video played at speed sp, already levelled against the voiceover. */
+const MUSIC={bpm:70,under:-14,duck:.5,impacts:[24.5,55.0]}; /* under = dB below the voice between lines; duck = extra gain while it speaks */
+let VOICE=null,VSR=24000,musicOn=true;
+function buildMusic(sp,SR){
+  const N=Math.ceil(TOTAL/sp*SR),o=new Float32Array(N),r=rng(11),beat=60/MUSIC.bpm/sp,bar=beat*4,mf=m=>440*Math.pow(2,(m-69)/12);
+  const tone=(t0,f,dur,amp,h2=0)=>{const a=Math.max(0,Math.floor(t0*SR)),b=Math.min(N,Math.floor((t0+dur)*SR)),w=2*Math.PI*f/SR,tau=dur*.3*SR,att=.004*SR;
+    for(let i=a;i<b;i++){const k=i-a;o[i]+=amp*Math.exp(-k/tau)*Math.min(1,k/att)*(Math.sin(w*k)+h2*Math.sin(2*w*k))}};
+  const kick=(t0,amp)=>{const a=Math.max(0,Math.floor(t0*SR)),n=Math.floor(.3*SR);let ph=0;for(let k=0;k<n&&a+k<N;k++){const tt=k/SR;ph+=2*Math.PI*(45+90*Math.exp(-tt*30))/SR;o[a+k]+=amp*Math.sin(ph)*Math.exp(-tt*11)}};
+  const noise=(t0,dur,amp,hp)=>{const a=Math.max(0,Math.floor(t0*SR)),n=Math.floor(dur*SR),tau=dur*.28*SR;let prev=0,lp=0;
+    for(let k=0;k<n&&a+k<N;k++){const x=r()*2-1;let y;if(hp){y=x-prev;prev=x}else{lp+=.35*(x-lp);y=lp}o[a+k]+=amp*y*Math.exp(-k/tau)}};
+  const CH=[[53,57,60,64],[52,55,59,62],[50,53,57,60],[48,52,55,59]],ROOT=[41,40,38,36]; /* Fmaj7, Em7, Dm7, Cmaj7 */
+  const drumsFrom=SC[1].s/sp-bar/2,endAt=SC[SC.length-1].s/sp,bars=Math.ceil(TOTAL/sp/bar);
+  for(let b=0;b<bars;b++){const tb=b*bar,c=CH[b%4],full=tb>=drumsFrom;
+    if(tb>=endAt-beat){c.forEach(m=>tone(tb,mf(m),beat*6,.1,.3));tone(tb,mf(ROOT[b%4]),beat*4,.2,.4);break}
+    const kv=full?1:1.7;c.forEach(m=>tone(tb,mf(m),beat*2.5,.09*kv,.3));c.slice(1).forEach(m=>tone(tb+beat*2.5,mf(m),beat*1.3,.06*kv,.3));
+    for(let e=0;e<8;e++){if(!full&&e%2)continue;noise(tb+e*beat/2+(e%2?beat*.06:0),.05,(e%2?.05:.09)*(full?1:.6)*(.8+.4*r()),true)}
+    if(!full){tone(tb,mf(ROOT[b%4]),beat*2,.15,.4);continue}
+    tone(tb,mf(ROOT[b%4]),beat*1.5,.22,.4);tone(tb+beat*2.5,mf(ROOT[b%4]),beat,.16,.4);
+    kick(tb,.5);kick(tb+beat*2,.5);
+    for(const q of[1,3]){noise(tb+beat*q,.16,.28,false);tone(tb+beat*q,190,.08,.12)}}
+  for(const t of MUSIC.impacts){kick(t/sp,.7);tone(t/sp,55,1.2,.25,.5)}
+  /* master: soft low-pass and saturation for the lo-fi feel, fades at both ends */
+  let lp=0,sum=0;const fi=.3*SR,fo=1.2*SR;
+  for(let i=0;i<N;i++){lp+=.55*(o[i]-lp);let y=Math.tanh(lp*1.4)/1.4;y*=Math.min(1,i/fi,(N-i)/fo);o[i]=y;sum+=y*y}
+  const mRms=Math.sqrt(sum/N)||1;
+  /* level against the voice: MUSIC.under dB below it in the gaps, and MUSIC.duck of that while it speaks */
+  let gain=.08/mRms,env=null;const F=.01,nF=Math.ceil(TOTAL/F);
+  if(VOICE){const e=new Float32Array(nF),w=Math.floor(F*VSR);let mx=0;
+    for(let j=0;j<nF;j++){const T=j*F,a0=Math.floor((T<CUT0?T:T+GAP)*VSR);let q=0;for(let k=0;k<w&&a0+k<VOICE.length;k++)q+=VOICE[a0+k]*VOICE[a0+k];e[j]=Math.sqrt(q/w);if(e[j]>mx)mx=e[j]}
+    let vs=0,vn=0;for(let j=0;j<nF;j++)if(e[j]>mx*.05){vs+=e[j]*e[j];vn++}
+    gain=Math.sqrt(vs/Math.max(1,vn))*Math.pow(10,MUSIC.under/20)/mRms;
+    env=new Float32Array(nF);let g=1;for(let j=0;j<nF;j++){let sp2=false;for(let k=0;k<=8&&j+k<nF;k++)if(e[j+k]>mx*.05){sp2=true;break}const tg=sp2?MUSIC.duck:1;g+=(tg-g)*(tg<g?.3:.035);env[j]=g}}
+  for(let i=0;i<N;i++){const x=i/SR*sp/F,j=Math.min(nF-1,Math.floor(x));o[i]*=gain*(env?env[j]+(env[Math.min(nF-1,j+1)]-env[j])*(x-j):1)}
+  return o}
+function wavBlob(x,SR){const b=new DataView(new ArrayBuffer(44+x.length*2)),ws=(o,t)=>{for(let i=0;i<t.length;i++)b.setUint8(o+i,t.charCodeAt(i))};
+  ws(0,'RIFF');b.setUint32(4,36+x.length*2,true);ws(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);b.setUint32(24,SR,true);b.setUint32(28,SR*2,true);b.setUint16(32,2,true);b.setUint16(34,16,true);ws(36,'data');b.setUint32(40,x.length*2,true);
+  for(let i=0;i<x.length;i++)b.setInt16(44+i*2,Math.round(clamp(x[i],-1,1)*32767),true);return new Blob([b],{type:'audio/wav'})}
+const mu=$('mu'),musicB=$('music');
+function loadMusic(){const old=mu.src;mu.src=URL.createObjectURL(wavBlob(buildMusic(speed,44100),44100));if(old.startsWith('blob:'))URL.revokeObjectURL(old)}
+/* the music file is built for the current speed, so it plays at rate 1 and follows the video clock */
+function syncMusic(){if(!mu.src||!musicOn||!playing||exporting){if(!mu.paused)mu.pause();return}
+  const want=T/speed;if(want>=(mu.duration||0)-.05){if(!mu.paused)mu.pause();return}
+  if(mu.paused){mu.currentTime=want;const p=mu.play();if(p&&p.catch)p.catch(()=>{})}else if(Math.abs(mu.currentTime-want)>.2)mu.currentTime=want}
+musicB.onclick=()=>{musicOn=!musicOn;musicB.textContent=musicOn?'Music on':'Music off'};
+muteB.addEventListener('click',()=>{mu.muted=vo.muted});
+$('speed').addEventListener('change',loadMusic);
+fetch('shuffle-voiceover.mp3').then(r=>r.arrayBuffer()).then(b=>new OfflineAudioContext(1,1,24000).decodeAudioData(b)).then(ab=>{VOICE=ab.getChannelData(0);VSR=ab.sampleRate}).catch(()=>{}).then(loadMusic);
+
+/* ---------- MP4 export (offline render with the voiceover; available when the page is served from this computer) ---------- */
+function wsola(x,sp){const N=2048,Hs=512,tol=480,win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/N);
+  const outLen=Math.ceil(x.length/sp)+N,y=new Float32Array(outLen),ws=new Float32Array(outLen);let prev=0;
+  for(let k=0;;k++){const outPos=k*Hs,target=Math.round(k*Hs*sp);if(target+N+tol>=x.length||outPos+N>=outLen)break;let best=target;
+    if(k>0){const nat=prev+Hs;let bestC=-Infinity;for(let d=-tol;d<=tol;d+=2){const pos=target+d;if(pos<0)continue;let c=0;for(let i=0;i<N;i+=4)c+=x[pos+i]*x[nat+i];if(c>bestC){bestC=c;best=pos}}}
+    for(let i=0;i<N;i++){y[outPos+i]+=x[best+i]*win[i];ws[outPos+i]+=win[i]}prev=best}
+  for(let i=0;i<outLen;i++)if(ws[i]>1e-3)y[i]/=ws[i];return y}
+const expB=$('export'),expS=$('expStatus');
+const loadScript=src=>new Promise((res,rej)=>{const el=document.createElement('script');el.src=src;el.onload=res;el.onerror=()=>rej(new Error('could not load '+src));document.head.appendChild(el)});
+async function exportMp4(){
+  if(exporting)return;const say=m=>{expS.hidden=false;expS.textContent=m};
+  try{
+    if(!window.VideoEncoder||!window.AudioEncoder)throw new Error('this browser cannot encode video; use Chrome');
+    pause();exporting=true;expB.disabled=true;say('Export: preparing');
+    if(!window.Mp4Muxer)await loadScript('mp4-muxer.js').catch(()=>loadScript('https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.js'));
+    await document.fonts.ready;
+    const sp=speed,fps=30,SR=48000,outDur=TOTAL/sp,nF=Math.round(outDur*fps);
+    const muxer=new Mp4Muxer.Muxer({target:new Mp4Muxer.ArrayBufferTarget(),video:{codec:'avc',width:W,height:H,frameRate:fps},audio:{codec:'aac',numberOfChannels:2,sampleRate:SR},fastStart:'in-memory'});
+    say('Export: voiceover');
+    const ab=await new OfflineAudioContext(2,1,SR).decodeAudioData(await (await fetch('shuffle-voiceover.mp3')).arrayBuffer());
+    const c0=ab.getChannelData(0),c1=ab.numberOfChannels>1?ab.getChannelData(1):c0,mono=new Float32Array(ab.length);
+    for(let i=0;i<mono.length;i++)mono[i]=(c0[i]+c1[i])/2;
+    const cA=Math.round(CUT0*SR),cB=Math.round(CUT1*SR),cut=new Float32Array(mono.length-(cB-cA));cut.set(mono.subarray(0,cA));cut.set(mono.subarray(cB),cA);
+    const st=sp===1?cut:wsola(cut,sp),total=Math.round(outDur*SR),pcm=new Float32Array(total);pcm.set(st.subarray(0,Math.min(st.length,total)));
+    if(musicOn){say('Export: music');const m=buildMusic(sp,SR);for(let i=0;i<total&&i<m.length;i++)pcm[i]=clamp(pcm[i]+m[i],-1,1)}
+    let err=null;
+    const aenc=new AudioEncoder({output:(c,m)=>muxer.addAudioChunk(c,m),error:e=>{err=e}});
+    aenc.configure({codec:'mp4a.40.2',numberOfChannels:2,sampleRate:SR,bitrate:160000});
+    for(let o=0;o<total;o+=4800){const n=Math.min(4800,total-o),data=new Float32Array(n*2);data.set(pcm.subarray(o,o+n),0);data.set(pcm.subarray(o,o+n),n);
+      const ad=new AudioData({format:'f32-planar',sampleRate:SR,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(o/SR*1e6),data});aenc.encode(ad);ad.close()}
+    await aenc.flush();if(err)throw err;
+    const venc=new VideoEncoder({output:(c,m)=>muxer.addVideoChunk(c,m),error:e=>{err=e}});
+    venc.configure({codec:'avc1.640028',width:W,height:H,bitrate:10000000,framerate:fps});
+    for(let i=0;i<nF;i++){frame(Math.min(i/fps*sp,TOTAL-.001));
+      const vf=new VideoFrame(cv,{timestamp:Math.round(i/fps*1e6),duration:Math.round(1e6/fps)});venc.encode(vf,{keyFrame:i%(fps*2)===0});vf.close();
+      while(venc.encodeQueueSize>4)await new Promise(r=>setTimeout(r,1));
+      if(i%15===0){say('Export: frame '+(i+1)+' of '+nF);await new Promise(r=>setTimeout(r,0))}
+      if(err)throw err}
+    await venc.flush();if(err)throw err;muxer.finalize();
+    const blob=new Blob([muxer.target.buffer],{type:'video/mp4'}),a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download='shuffle-reel-'+sp+'x.mp4';a.textContent='Save '+a.download;
+    say('Export finished ('+(blob.size/1048576).toFixed(1)+' MB, '+outDur.toFixed(1)+' s at '+sp+'×). ');expS.appendChild(a);a.click();
+  }catch(e){say('Export failed: '+(e&&e.message||e))}
+  exporting=false;expB.disabled=false}
+if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){expB.hidden=false;expB.onclick=exportMp4}
+requestAnimationFrame(tick);
+if(document.fonts&&document.fonts.load){document.fonts.load('100px Anton');document.fonts.load('500 30px "JetBrains Mono"');document.fonts.load('700 30px "JetBrains Mono"');document.fonts.load('600 30px "Chakra Petch"')}
+</script>
